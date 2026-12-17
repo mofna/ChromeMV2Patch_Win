@@ -1624,7 +1624,7 @@ function Native-ArgumentProof([uint64]$address,[string]$argument,[int]$depth=0) 
         $rva=$address-$imageBase;$section=@($pe.ExecutableRanges|Where-Object {$rva -ge $_.VirtualAddress -and $rva -lt $_.VirtualAddress+$_.Length})
         if($section.Count -ne 1) {return $false}
         $offset=$section[0].Start+$rva-$section[0].VirtualAddress
-        try {$span=Native-FunctionSpan $offset 16384} catch {$span=[pscustomobject]@{Offset=$offset;Begin=$address;End=$address+4096}}
+        try {$span=Native-FunctionSpan $offset 16384 -Leaf} catch {$span=[pscustomobject]@{Offset=$offset;Begin=$address;End=$address+4096}}
         if($span.Begin -ne $address) {return $false}
         $nativeState.engine.Dispose();$suspended=$true;$dump=Join-Path $dumpRoot ('return-'+$depth+'.dmp')
         $pages=@(for($page=0;$page -lt $span.End-$address;$page+=4096) {$page})
@@ -2121,7 +2121,7 @@ function Native-Callee([uint64]$rva,[string]$kind) {
         try {$calleeCache[$cacheKey]=Native-Validator $nativeState.lo; return $calleeCache[$cacheKey]} finally {$nativeState.engine.Dispose()}
     } finally {foreach($key in $saved.Keys) {$nativeState[$key]=$saved[$key]}}
 }
-function Native-FunctionSpan([long]$offset,[int]$limit=4096) {
+function Native-FunctionSpan([long]$offset,[int]$limit=4096,[switch]$Leaf) {
     if(!$nativeState.runtimeFunctions) {
         $dos=Read-StreamRange $Stream 0 64; $peAt=[BitConverter]::ToInt32($dos,60)
         $header=Read-StreamRange $Stream $peAt 264
@@ -2149,6 +2149,12 @@ function Native-FunctionSpan([long]$offset,[int]$limit=4096) {
             if($range.Count -ne 1) {throw 'Reason function is not executable'}
             return [pscustomobject]@{Offset=[long]($range[0].Start+$begin-$range[0].VirtualAddress);Begin=$imageBase+$begin;End=$imageBase+$end}
         }
+    }
+    if($Leaf) {
+        # Win64 leaf functions can omit unwind entries. Do not absorb the next function.
+        $end=[long]$rva+[Math]::Min($limit,4096)
+        if($lo -lt $data.Length/12) {$end=[Math]::Min($end,[BitConverter]::ToUInt32($data,12*$lo))}
+        if($end -gt $rva) {return [pscustomobject]@{Offset=$offset;Begin=$imageBase+$rva;End=$imageBase+$end}}
     }
     throw 'Reason candidate has no runtime function boundary'
 }
